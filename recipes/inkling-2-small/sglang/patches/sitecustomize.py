@@ -484,11 +484,15 @@ def moe_marlin(mod):
             if mx is not None and x.shape[0]:
                 import fi_mxfp8
                 bf16 = _MOE_BF16 and ids.shape[0] > mod.BF16_COMBINE_MIN_TOKENS
+                group = mod.get_parallel().moe_ep_group
+                fused_ar = getattr(fi_mxfp8.experts_forward, "_mega_fused_ar", False)
+                ar_done = [False]
+                extra_kw = {"ar_group": group, "ar_done": ar_done} if fused_ar else {}
                 sums = _timed("x_fi_mxfp8", fi_mxfp8.experts_forward)(
                     x, ids, weights, self.ep_rank * self.w13_weight.shape[0], self.w13_weight, mx[0],
                     self.w2_weight, mx[1], (self.gate_cap, self.up_cap),
-                    out_dtype=torch.bfloat16 if bf16 else torch.float32)
-                combined = mod.multicast_all_reduce(sums, mod.get_parallel().moe_ep_group)
+                    out_dtype=torch.bfloat16 if bf16 else torch.float32, **extra_kw)
+                combined = sums if ar_done[0] else mod.multicast_all_reduce(sums, group)
                 if not combine:
                     return mod.RoutedOutput(combined, self._identity[: ids.shape[0]], 1)
                 return combined.to(x.dtype)
@@ -506,13 +510,16 @@ def moe_marlin(mod):
                     import tp_shard
                     exchange = self._spark_exchange = tp_shard.amax_exchange(
                         group, *shard, reduce=_timed("amax", group.all_reduce))
+            fused_ar = getattr(fi_moe.experts_forward, "_mega_fused_ar", False)
+            ar_done = [False]
+            extra_kw = {"ar_group": group, "ar_done": ar_done} if fused_ar else {}
             sums = _timed("x_fi_experts", fi_moe.experts_forward)(
                 x, ids, weights, start, self.w13_weight, self.w13_scale, self.w13_amax,
                 self.w13_outer_scale_denominator, self.w2_weight, self.w2_scale, self.w2_amax,
                 self.w2_outer_scale_denominator, (self.gate_cap, self.up_cap),
                 out_dtype=torch.bfloat16 if bf16 else torch.float32, shard=shard, exchange=exchange,
-                half=getattr(self, "_spark_half", None), pack=getattr(self, "_spark_pack", None))
-            combined = mod.multicast_all_reduce(sums, group)
+                half=getattr(self, "_spark_half", None), pack=getattr(self, "_spark_pack", None), **extra_kw)
+            combined = sums if ar_done[0] else mod.multicast_all_reduce(sums, group)
             if not combine:
                 return mod.RoutedOutput(combined, self._identity[: ids.shape[0]], 1)
             return combined.to(x.dtype)
@@ -841,6 +848,15 @@ if _TRACE:
 
         observe_verify_step.__wrapped__ = stock
         mod.DsparkStepObservers.observe_verify_step = observe_verify_step
+
+
+# SPARK_MEGAKERNEL layer glue must register BEFORE _GATE so spark_gate.install_model wraps outside it
+# (setting roce_live.begin(live) and spark_gate._s["src"] before our fused layer loop runs).
+if os.environ.get("SPARK_MEGAKERNEL"):
+    @_on_import("sglang.srt.models.inkling2")
+    def megakernel_layer_glue(mod):
+        import megakernel
+        megakernel.install_layer_glue(mod)
 
 
 if _GATE:
@@ -1191,6 +1207,46 @@ if os.environ.get("SPARK_SYSTEM_REINFORCE"):
     def system_reinforce_serving(mod):
         import system_reinforce
         system_reinforce.install_serving(mod)
+
+
+# SPARK_MEGAKERNEL=nvfp4,mxfp8,router,roce_ar,glue,markov_i8,draft_kv (unset = off): SM121 megakernel suite
+# (patches/megakernel.py + patches/spark_megakernel_sm121.so). Strictly opt-in; falls back cleanly for prefill M > 64.
+if os.environ.get("SPARK_MEGAKERNEL"):
+    @_on_import("fi_moe")
+    def megakernel_fi_moe(mod):
+        import megakernel
+        megakernel.install_fi_moe(mod)
+
+    @_on_import("fi_mxfp8")
+    def megakernel_fi_mxfp8(mod):
+        import megakernel
+        megakernel.install_fi_mxfp8(mod)
+
+    @_on_import("dense_p12")
+    def megakernel_dense_p12(mod):
+        import megakernel
+        megakernel.install_dense_p12(mod)
+
+    @_on_import("sglang.srt.models.inkling_common.inkling2_moe")
+    def megakernel_gate(mod):
+        import megakernel
+        megakernel.install_gate(mod)
+
+    @_on_import("sglang.srt.models.inkling2_mtp")
+    def megakernel_mtp(mod):
+        import megakernel
+        megakernel.install_markov(mod)
+        megakernel.install_draft_kv(mod)
+
+    @_on_import("sglang.srt.speculative.dspark_components.dspark_draft")
+    def megakernel_markov_draft(mod):
+        import megakernel
+        megakernel.install_markov_draft(mod)
+
+    @_on_import("sglang.srt.speculative.dspark_components.dspark_draft_sampler")
+    def megakernel_markov_sampler(mod):
+        import megakernel
+        megakernel.install_markov_sampler(mod)
 
 
 sys.meta_path.insert(0, _Finder())

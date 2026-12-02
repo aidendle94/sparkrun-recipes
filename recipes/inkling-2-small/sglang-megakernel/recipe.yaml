@@ -1,0 +1,28 @@
+# Machine-readable summary of this recipe (the blog's recipe cards and performance panels can be generated from it).
+model: thinkingmachines/Inkling-2-Small
+weights: aidendle94/Inkling-2-Small-DGX-Spark      # rank0/ .. rank3/, stock unmodified weights (about 93 GB a node)
+engine: sglang
+based_on: ../sglang                                # shared launcher, hooks, SM121 megakernels and checks with MEGAKERNEL=nvfp4,mxfp8,router,roce_ar,glue,markov_i8,draft_kv, SYSTEM_REINFORCE=user, KV_NVFP4=target,draft, PRESHARDED=1, CHUNK=8192
+image: aidendle94/sparkrun-sglang-inkling2-gb10:experimental-1.11
+status: experimental
+nodes: 4 x NVIDIA DGX Spark (GB10, 128 GB), RoCE fabric, TP4/EP4
+context_length: 524288
+kv_cache: nvfp4
+megakernel: nvfp4,mxfp8,router,roce_ar,glue,markov_i8,draft_kv
+system_reinforce: user
+measured: 2026-12-02
+max_running_requests: 8
+numbers:
+  step_time_ms_greedy_c1_median: {stock: 58.16, megakernel: 55.10, equal_accept_delta_ms: -4.34, equal_accept_delta_se_ms: 0.50, equal_accept_pct: -7.5}
+  decode_tok_s_greedy_c1_median_8p: {stock: 57.23, megakernel: 64.75}
+  decode_tok_s_greedy_streams: {c1: 63.7, c4: 112.2, c8: 143.7}
+  decode_tok_s_greedy_step_time_batch: {c4_peak: 123.0, c8: 142.2}
+  step_time_ms_greedy_c8_median: {megakernel: 178.23, megakernel_no_roce_ar: 180.49}
+  microbench_gb10_glue_48l_ms_bs1: {stock: 4.38, megakernel: 2.27}
+  microbench_gb10_markov_7step_ms_bs1: {stock: 1.30, bf16: 0.81, int8: 0.26}
+  microbench_gb10_draft_kv_5l_us_bs1: {stock: 510.9, megakernel: 20.2}
+  concurrency_check_determinism: "ALL OK (300/300 bit-identical across all 18 solo/prefill/alone checks + 16 concurrent checks + 62.9K-token churn)"
+  boot_to_healthy_s: {warm: 201}
+chunked_prefill_size: 8192
+features: [text, images, tools, thinking, reasoning_effort, dspark, confidence_gate, confidence_head, nvfp4_kv, nvfp4_draft_kv, presharded_weights, sharded_experts, packed_block_scales, prefill_glue, rdma_collectives, inline_roce_ar, sm121_megakernel, reasoning_cache, tool_choice_fix, system_reinforce, prometheus_metrics, quickstart]
+license: MIT

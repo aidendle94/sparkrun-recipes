@@ -28,11 +28,14 @@ LABEL org.opencontainers.image.title="Inkling-2-Small on 4x DGX Spark (SGLang + 
 COPY --from=repo LICENSE /opt/inkling2-spark/LICENSE
 COPY --from=repo licenses /opt/inkling2-spark/licenses
 COPY --from=repo recipes/inkling-2-small/sglang-nvfp4-kv /opt/inkling2-spark/nvfp4-kv
+COPY --from=repo recipes/inkling-2-small/sglang-tool-fix /opt/inkling2-spark/tool-fix
+COPY --from=repo recipes/inkling-2-small/sglang-megakernel /opt/inkling2-spark/megakernel
 COPY NOTICE README.md recipe.yaml /opt/inkling2-spark/
 COPY docs /opt/inkling2-spark/docs
 COPY bench /opt/inkling2-spark/bench
 COPY launch /opt/inkling2-spark/launch
 COPY kernels /opt/inkling2-spark/kernels
 COPY --from=prebuilt spark_csf_gemm_sm120.so /opt/inkling2-spark/prebuilt/spark_csf_gemm_sm120.so
+COPY --from=prebuilt spark_megakernel_sm121.so /opt/inkling2-spark/prebuilt/spark_megakernel_sm121.so
 COPY patches /patches
 ENV PYTHONPATH=/patches
